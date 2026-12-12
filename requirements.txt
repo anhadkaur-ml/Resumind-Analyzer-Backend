@@ -10,3 +10,8 @@ typing_extensions==4.16.0
 tzdata==2026.3
 groq
 pypdf
+dj-database-url==3.0.1
+psycopg[binary]==3.3.2
+gunicorn==23.0.0
+whitenoise==6.11.0
+django-storages[s3]==1.14.6

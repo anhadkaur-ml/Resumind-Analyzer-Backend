@@ -1,6 +1,9 @@
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from rest_framework import serializers
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -103,6 +106,33 @@ class SignupSerializer(serializers.Serializer):
         )
 
 
+class EmployeeCreateSerializer(SignupSerializer):
+    """Create an employee account from the protected HR workspace."""
+
+    # HR users do not choose an account role when onboarding an employee.
+    role = serializers.HiddenField(default=User.Role.EMPLOYEE)
+
+
+class EmployeeSummarySerializer(serializers.ModelSerializer):
+    """Return the employee fields needed by HR lists and search results."""
+
+    full_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ("id", "full_name", "email", "is_active", "date_joined")
+        read_only_fields = fields
+
+    def get_full_name(self, user):
+        return user.get_full_name() or user.username
+
+
+class EmployeeStatusSerializer(serializers.Serializer):
+    """Validate the only employee-account field HR may change here."""
+
+    is_active = serializers.BooleanField()
+
+
 class LoginSerializer(serializers.Serializer):
     """Authenticate an email/password pair and issue JWT access/refresh tokens."""
 
@@ -137,3 +167,37 @@ class LoginSerializer(serializers.Serializer):
                 "role": user.role,
             },
         }
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate(self, attrs):
+        if attrs["password"] != attrs["password_confirm"]:
+            raise serializers.ValidationError({"password_confirm": "The passwords do not match."})
+        try:
+            user_id = force_str(urlsafe_base64_decode(attrs["uid"]))
+            user = User.objects.get(pk=user_id, is_active=True)
+        except (TypeError, ValueError, OverflowError, User.DoesNotExist) as error:
+            raise serializers.ValidationError("This password reset link is invalid or expired.") from error
+        if not default_token_generator.check_token(user, attrs["token"]):
+            raise serializers.ValidationError("This password reset link is invalid or expired.")
+        try:
+            validate_password(attrs["password"], user=user)
+        except DjangoValidationError as error:
+            raise serializers.ValidationError({"password": list(error.messages)}) from error
+        attrs["user"] = user
+        return attrs
+
+    def save(self):
+        user = self.validated_data["user"]
+        user.set_password(self.validated_data["password"])
+        user.save(update_fields=["password"])
+        return user
