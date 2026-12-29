@@ -18,14 +18,21 @@ def normalize_skills(values):
 
 class JobOpeningSerializer(serializers.ModelSerializer):
     application_count = serializers.IntegerField(read_only=True, default=0)
+    applicants = serializers.SerializerMethodField()
 
     class Meta:
         model = JobOpening
-        fields = ("id", "title", "department", "description", "required_skills", "experience_level", "employment_type", "deadline", "status", "application_count", "created_at", "updated_at")
+        fields = ("id", "title", "department", "description", "required_skills", "experience_level", "employment_type", "deadline", "status", "application_count", "applicants", "created_at", "updated_at")
         read_only_fields = ("id", "application_count", "created_at", "updated_at")
 
     def validate_required_skills(self, value):
         return normalize_skills(value)
+
+    def get_applicants(self, job):
+        request = self.context.get("request")
+        if not request or getattr(request.user, "role", None) != "hr":
+            return []
+        return [{"id": item.candidate_id, "name": item.candidate.full_name, "email": item.candidate.email, "stage": item.stage, "match_score": item.match_score} for item in job.applications.select_related("candidate").all()]
 
 
 class CandidateSerializer(serializers.ModelSerializer):
@@ -82,7 +89,7 @@ class ApplicationSerializer(serializers.ModelSerializer):
             "note": row.note,
             "changed_by": row.changed_by.get_full_name() or row.changed_by.username,
             "created_at": row.created_at,
-        } for row in application.stage_history.select_related("changed_by").all()]
+        } for row in application.stage_history.select_related("changed_by").order_by("-created_at", "-id").all()]
 
     def validate(self, attrs):
         job = attrs.get("job", getattr(self.instance, "job", None))

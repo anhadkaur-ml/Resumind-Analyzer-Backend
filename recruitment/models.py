@@ -25,6 +25,7 @@ class JobOpening(models.Model):
 
 
 class Candidate(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="candidate_profile")
     full_name = models.CharField(max_length=180)
     email = models.EmailField(unique=True)
     phone = models.CharField(max_length=40, blank=True)

@@ -4,6 +4,8 @@ from django.db.models import Count
 from django.http import HttpResponse
 from rest_framework import permissions, viewsets
 from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
 
 from accounts.models import User
 
@@ -14,6 +16,46 @@ from .serializers import ApplicationSerializer, CandidateSerializer, JobOpeningS
 class IsHR(permissions.BasePermission):
     def has_permission(self, request, view):
         return request.user.is_authenticated and request.user.role == User.Role.HR
+
+
+class IsCandidate(permissions.BasePermission):
+    def has_permission(self, request, view):
+        return request.user.is_authenticated and request.user.role == User.Role.EMPLOYEE
+
+
+class CandidateJobsView(APIView):
+    permission_classes = (IsCandidate,)
+
+    def get(self, request):
+        jobs = JobOpening.objects.filter(status=JobOpening.Status.PUBLISHED).annotate(application_count=Count("applications"))
+        return Response(JobOpeningSerializer(jobs, many=True).data)
+
+
+class CandidateApplicationsView(APIView):
+    permission_classes = (IsCandidate,)
+
+    def _candidate(self, request):
+        candidate = Candidate.objects.filter(owner=request.user).first()
+        if candidate is None:
+            candidate = Candidate.objects.filter(email__iexact=request.user.email, owner__isnull=True).first()
+            if candidate:
+                candidate.owner = request.user
+                candidate.save(update_fields=("owner", "updated_at"))
+            else:
+                candidate = Candidate.objects.create(owner=request.user, full_name=request.user.get_full_name() or request.user.username, email=request.user.email)
+        return candidate
+
+    def get(self, request):
+        candidate = self._candidate(request)
+        applications = Application.objects.filter(candidate=candidate).select_related("candidate", "job", "interview")
+        return Response(ApplicationSerializer(applications, many=True, context={"request": request}).data)
+
+    def post(self, request):
+        candidate = self._candidate(request)
+        serializer = ApplicationSerializer(data={"candidate": candidate.id, "job": request.data.get("job"), "stage": "applied"}, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        application = serializer.save()
+        return Response(ApplicationSerializer(application, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
 class JobOpeningViewSet(viewsets.ModelViewSet):
